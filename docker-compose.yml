@@ -1,0 +1,59 @@
+# =============================================================================
+# Library Network — Polyglot Persistence Capstone
+# Advanced Databases (UEF11) · Université Constantine 2 · 2026/2027
+#
+# Standard course lab: PostgreSQL 18, MongoDB 8, Neo4j 5, Cassandra 5
+# No new tools, no changed engine versions.
+#
+# Commands:
+#   docker compose --profile sql up -d                  # PostgreSQL only
+#   docker compose --profile sql --profile doc up -d    # PostgreSQL + MongoDB
+#   docker compose down                                 # stop, keep data
+#   docker compose down -v                              # stop AND wipe data
+# =============================================================================
+
+name: library-network
+
+services:
+  # ---------------------------------------------------------------------------
+  # PostgreSQL 18 — Component A (object-relational core)
+  # ---------------------------------------------------------------------------
+  postgres:
+    image: postgres:18
+    profiles: ["sql"]
+    container_name: library-postgres
+    environment:
+      POSTGRES_USER: student
+      POSTGRES_PASSWORD: student
+      POSTGRES_DB: library
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U student -d library"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # MongoDB 8 — Component B (book catalog documents)
+  # ---------------------------------------------------------------------------
+  mongo:
+    image: mongo:8
+    profiles: ["doc"]
+    container_name: library-mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: student
+      MONGO_INITDB_ROOT_PASSWORD: student
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongodata:/data/db
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  mongodata:
