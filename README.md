@@ -51,10 +51,9 @@ library-network/
 │       ├── 11_library_seed.sql        # Reference data
 │       ├── 12_library_logic.sql       # Functions, trigger, procedure, views
 │       └── 13_library_security.sql    # Roles, GRANT/REVOKE, RLS
-├── mongo/
-│   ├── catalog_seed.js                # Document model + seed data
-│   └── catalog_queries.js             # 5+ queries incl. aggregation
-└── guides/                            # Work guides per team member
+└── mongo/
+   ├── catalog_seed.js                # Document model + seed data
+   └── catalog_queries.js             # 5+ queries incl. aggregation
 ```
 
 ## Domain
