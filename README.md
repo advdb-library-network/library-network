@@ -33,7 +33,6 @@ docker compose down -v
 docker compose --profile sql --profile doc up -d
 ```
 
-
 ## Credentials
 
 | Service    | User      | Password    | Database / DB |

@@ -98,11 +98,8 @@ printjson(
     ).limit(10).toArray()
 );
 
-print("\n========== General Statistics ==========");print("Total documents: " + db.catalog.countDocuments());
+print("\n========== General Statistics ==========");
+print("Total documents: " + db.catalog.countDocuments());
 print("Categories: " + JSON.stringify(db.catalog.distinct("category")));
 print("Languages: " + JSON.stringify(db.catalog.distinct("language")));
 print("Subjects: " + JSON.stringify(db.catalog.distinct("subjects.name")));
- 
-
-
-
