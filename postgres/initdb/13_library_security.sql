@@ -56,7 +56,7 @@ GRANT USAGE ON ALL SEQUENCES IN SCHEMA lib TO lib_admin;
 -- 5. Row-Level Security on loans
 
 ALTER TABLE lib.loans ENABLE ROW LEVEL SECURITY;
-ALTER TABLE lib.loans FORCE ROW LEVEL SECURITY;
+
 
 -- Staff can access only loans from their assigned branch.
 CREATE POLICY staff_own_branch
