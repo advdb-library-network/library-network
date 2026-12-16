@@ -50,17 +50,18 @@ docker compose --profile sql --profile doc up -d
 library-network/
 ├── docker-compose.yml
 ├── postgres/
-│   └── initdb/
-│       ├── 10_library_schema.sql      # Tables, types, constraints
-│       ├── 11_library_seed.sql        # Reference data
-│       ├── 12_library_logic.sql       # Functions, trigger, procedure, views
-│       └── 13_library_security.sql    # Roles, GRANT/REVOKE, RLS
-├── postgres/
+│   ├── initdb/
+│   │   ├── 10_library_schema.sql      # Tables, types, constraints
+│   │   ├── 11_library_seed.sql        # Reference data
+│   │   ├── 12_library_logic.sql       # Functions, trigger, procedure, views
+│   │   └── 13_library_security.sql    # Roles, GRANT/REVOKE, RLS
 │   └── performance/
-│       └── 14_performance_schema.sql # Component C: EXPLAIN ANALYZE + indexing
+│       └── 14_performance_schema.sql  # Component C: EXPLAIN (ANALYZE, BUFFERS) + indexing
 └── mongo/
-   ├── catalog_seed.js                # Document model + seed data
-   └── catalog_queries.js             # 5+ queries incl. aggregation
+    ├── catalog_seed.js                # Document model + seed data
+    ├── catalog_queries.js             # 5+ queries incl. aggregation
+    └── performance/
+        └── catalog_performance.js     # Component C: MongoDB explain + indexing
 ```
 
 ## Domain
