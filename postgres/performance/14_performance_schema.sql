@@ -1,72 +1,45 @@
 -- ============================================================
--- Library Network — Component C (Part 1/2)
+-- Library Network — Component C (PostgreSQL Performance Study)
 -- File: 14_performance_schema.sql
--- Schema-level performance: EXPLAIN ANALYZE + indexing
 --
--- Structure:
---   Section A: documented results on seed data (30 rows, comments only)
---   Section B: live demo on 5000 rows (runs EXPLAIN ANALYZE for real)
--- ============================================================
-
-
--- ============================================================
--- SECTION A: Results on seed data (15 titles, 30 copies, 8 members)
--- ============================================================
--- These were measured manually. At this scale, all tables fit in one
--- disk page, so the planner always chooses Seq Scan — an index would
--- cost more than reading the whole page. This is correct optimizer
--- behavior, not a failure. The live demo in Section B uses 5000 rows
--- to show the actual difference.
-
--- Query 1: Array search on tags (GIN index)
---   EXPLAIN ANALYZE
---   SELECT title_id, name, tags FROM lib.titles WHERE tags @> ARRAY['novel'];
+-- Generates realistic volume (10,000 titles + 50,000 copies),
+-- measures three queries with EXPLAIN (ANALYZE, BUFFERS) before
+-- and after indexing, then cleans up.
 --
---   WITHOUT index: Seq Scan (cost 1.19), 0.040 ms
---   WITH GIN index: Seq Scan (cost 1.19), 0.035 ms — no change
---
---   Why: 15 rows on one page. Seq Scan costs 1.19, index path costs 8.17.
---   The planner correctly ignores the index. Also, the query returns 15 of
---   15 rows (all books have tags), so the index has nothing to skip.
---   At 50,000 rows: Bitmap Index Scan, 9.4 ms → 1.9 ms (~4.8x faster).
---   Note: 'novel' = ANY(tags) cannot use GIN — only @> works with GIN.
-
--- Query 2: Available copies per branch (composite B-tree index)
---   EXPLAIN ANALYZE
---   SELECT copy_id, title_id, status FROM lib.copies
---   WHERE branch_id = 1 AND status = 'available';
---
---   WITHOUT index: Seq Scan, 20 rows removed by filter, 0.024 ms
---   WITH index (branch_id, status): Seq Scan, same — no change
---
---   Why: 30 rows on one page. Same optimizer logic as Query 1.
---   Column order matters: (branch_id, status) serves branch_id alone
---   or both together, but NOT status alone.
-
--- Query 3: Member lookup by email across inheritance
---   EXPLAIN ANALYZE
---   SELECT * FROM lib.members WHERE email = 'amina.b@univ-constantine2.dz';
---
---   WITHOUT index: Append → 3 Seq Scans (members + student + staff), 0.046 ms
---   WITH index on children: Append → 3 Seq Scans, 0.033 ms — no change
---
---   Why: Append is the inheritance cost — querying the parent reads all 3
---   tables. Each has 0/5/3 rows on one page. The email indexes also duplicate
---   existing UNIQUE constraint indexes (student_email_unique, staff_email_unique).
-
-
--- ============================================================
--- SECTION B: Live demo — 5000 rows, visible before/after difference
--- ============================================================
--- Run this file with:
+-- Run with:
 --   docker cp postgres/performance/14_performance_schema.sql library-postgres:/tmp/
 --   docker exec library-postgres psql -U student -d library -f /tmp/14_performance_schema.sql
+-- ============================================================
 
--- Step 1: generate 5000 temporary copies
+
+-- ============================================================
+-- STEP 1: Generate realistic data volume
+-- ============================================================
+
+-- 10,000 titles with varied tags (IDs 16–10015, avoids conflict with seed 1–15)
+INSERT INTO lib.titles (title_id, name, isbn, category_id, publication_year, tags, language)
+SELECT
+    15 + g,
+    'Title ' || g,
+    'GEN-ISBN-' || g,
+    1 + (g % 8),
+    2000 + (g % 25),
+    CASE
+        WHEN g % 6 = 0 THEN ARRAY['database', 'SQL', 'relational']
+        WHEN g % 6 = 1 THEN ARRAY['algorithms', 'graphs', 'complexity']
+        WHEN g % 6 = 2 THEN ARRAY['networks', 'security', 'protocols']
+        WHEN g % 6 = 3 THEN ARRAY['novel', 'fiction', 'literature']
+        WHEN g % 6 = 4 THEN ARRAY['history', 'culture', 'society']
+        ELSE ARRAY['mathematics', 'analysis', 'algebra']
+    END,
+    CASE WHEN g % 3 = 0 THEN 'fr' WHEN g % 3 = 1 THEN 'en' ELSE 'ar' END
+FROM generate_series(1, 10000) AS g;
+
+-- 50,000 copies referencing all titles (IDs 1–10015), spread across 5 branches
 INSERT INTO lib.copies (copy_id, title_id, branch_id, status)
 SELECT
     100 + g,
-    1 + (g % 15),
+    1 + (g % 10015),
     1 + (g % 5),
     CASE
         WHEN g % 4 = 0 THEN 'borrowed'
@@ -74,52 +47,126 @@ SELECT
         WHEN g % 4 = 2 THEN 'lost'
         ELSE 'available'
     END
-FROM generate_series(1, 5000) AS g;
+FROM generate_series(1, 50000) AS g;
 
--- Step 2: drop all indexes (clean state = no indexes)
-DROP INDEX IF EXISTS lib.idx_titles_tags_gin;
-DROP INDEX IF EXISTS lib.idx_copies_branch_status;
-DROP INDEX IF EXISTS lib.idx_student_members_email;
-DROP INDEX IF EXISTS lib.idx_staff_members_email;
-
--- Step 3: BEFORE — no indexes, 5030 rows
-EXPLAIN ANALYZE
-SELECT copy_id, title_id, status
-FROM lib.copies
-WHERE branch_id = 1 AND status = 'available';
-
--- Step 4: create all indexes at once
-CREATE INDEX idx_titles_tags_gin ON lib.titles USING gin (tags);
-CREATE INDEX idx_copies_branch_status ON lib.copies (branch_id, status);
-CREATE INDEX idx_student_members_email ON lib.student_members (email);
-CREATE INDEX idx_staff_members_email ON lib.staff_members (email);
-
--- Step 5: AFTER — with indexes, 5030 rows
-EXPLAIN ANALYZE
-SELECT copy_id, title_id, status
-FROM lib.copies
-WHERE branch_id = 1 AND status = 'available';
-
--- Step 6: clean up — remove temporary data, table goes back to 30 rows
-DELETE FROM lib.copies WHERE copy_id > 100;
 
 -- ============================================================
--- Expected output:
+-- STEP 2: Drop performance indexes (clean state)
+-- ============================================================
+
+DROP INDEX IF EXISTS lib.idx_titles_tags_gin;
+DROP INDEX IF EXISTS lib.idx_copies_branch_status;
+DROP INDEX IF EXISTS lib.idx_copies_title_id;
+
+
+-- ============================================================
+-- STEP 3: BEFORE — queries without indexes
+-- ============================================================
+
+-- Query 1: Find books tagged 'database' (array search — needs GIN)
+\echo
+\echo '===== QUERY 1 BEFORE (no GIN index on tags) ====='
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT title_id, name, tags
+FROM lib.titles
+WHERE tags @> ARRAY['database'];
+
+-- Query 2: Find available copies at branch 1 (two-column filter — needs composite B-tree)
+\echo
+\echo '===== QUERY 2 BEFORE (no composite index on copies) ====='
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT copy_id, title_id, status
+FROM lib.copies
+WHERE branch_id = 1 AND status = 'available';
+
+-- Query 3: Find all copies of a specific book (FK column — needs B-tree)
+-- Note: PostgreSQL does NOT auto-create an index on FK columns (only on
+-- the referenced PK). So copies.title_id has no index by default.
+\echo
+\echo '===== QUERY 3 BEFORE (no index on copies.title_id) ====='
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT copy_id, branch_id, status
+FROM lib.copies
+WHERE title_id = 500;
+
+
+-- ============================================================
+-- STEP 4: Create indexes
+-- ============================================================
+
+-- GIN index: indexes each element inside the tags array separately.
+-- Needed because B-tree indexes the array as a whole, not individual elements.
+-- Works with the @> (contains) operator, NOT with = ANY().
+CREATE INDEX idx_titles_tags_gin ON lib.titles USING gin (tags);
+
+-- Composite B-tree: indexes (branch_id, status) as a pair.
+-- Serves queries filtering by branch_id alone or branch_id + status,
+-- but NOT status alone (column order matters).
+CREATE INDEX idx_copies_branch_status ON lib.copies (branch_id, status);
+
+-- B-tree on FK column: copies.title_id has a FK constraint but no index.
+-- Without it, "find all copies of book X" scans the entire copies table.
+CREATE INDEX idx_copies_title_id ON lib.copies (title_id);
+
+
+-- ============================================================
+-- STEP 5: AFTER — same queries with indexes
+-- ============================================================
+
+\echo
+\echo '===== QUERY 1 AFTER (with GIN index on tags) ====='
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT title_id, name, tags
+FROM lib.titles
+WHERE tags @> ARRAY['database'];
+
+\echo
+\echo '===== QUERY 2 AFTER (with composite index on copies) ====='
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT copy_id, title_id, status
+FROM lib.copies
+WHERE branch_id = 1 AND status = 'available';
+
+\echo
+\echo '===== QUERY 3 AFTER (with B-tree index on copies.title_id) ====='
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT copy_id, branch_id, status
+FROM lib.copies
+WHERE title_id = 500;
+
+
+-- ============================================================
+-- STEP 6: Clean up — remove generated data
+-- ============================================================
+
+DELETE FROM lib.copies WHERE copy_id > 100;
+DELETE FROM lib.titles WHERE title_id > 15;
+
+
+-- ============================================================
+-- INDEX TRADE-OFF DISCUSSION
+-- ============================================================
+-- Indexes are not free. Each index adds two costs:
 --
--- BEFORE (Seq Scan, no index):
---   Seq Scan on copies
---   Filter: ((branch_id = 1) AND (status = 'available'))
---   Rows Removed by Filter: ~4770
---   Execution Time: ~0.5 ms
+-- 1. STORAGE: every index is a separate data structure stored on disk
+--    alongside the table. For 50,000 copies, the composite index
+--    (branch_id, status) adds ~1-2 MB. The GIN index on 10,000 titles
+--    adds ~0.5-1 MB. On a large production database with millions of
+--    rows, indexes can double or triple the total storage.
 --
--- AFTER (Bitmap Index Scan):
---   Bitmap Heap Scan on copies
---     -> Bitmap Index Scan on idx_copies_branch_status
---        Index Cond: ((branch_id = 1) AND (status = 'available'))
---   Execution Time: ~0.1-0.2 ms
+-- 2. WRITE OVERHEAD: every INSERT, UPDATE, or DELETE on the table must
+--    also update every index on that table. With 3 indexes on copies,
+--    each new copy triggers 3 index updates in addition to the table
+--    write. On a write-heavy table (like loans with thousands of
+--    checkouts per day), too many indexes slow down writes noticeably.
 --
--- Key differences:
---   1. Plan changes from Seq Scan to Bitmap Index Scan
---   2. "Rows Removed by Filter" disappears (index skips non-matching rows)
---   3. Execution time drops ~3-5x
+-- The trade-off is: faster reads vs slower writes + more storage.
+-- You add indexes only on columns that are filtered or sorted frequently
+-- in queries. A column that is rarely used in WHERE or ORDER BY does
+-- not need an index — it would only slow down writes for no benefit.
+--
+-- In our case: branch_id + status is filtered on every "available copies"
+-- search (high-frequency read), so the index is worth the write cost.
+-- title_id is filtered every time a librarian looks up copies of a book.
+-- tags is searched when users browse the catalog by keyword.
 -- ============================================================
