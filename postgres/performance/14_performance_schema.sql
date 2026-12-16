@@ -19,6 +19,7 @@
 --   Planning Time: 0.050 ms
 --   Execution Time: 0.040 ms
 
+DROP INDEX IF EXISTS lib.idx_titles_tags_gin;
 CREATE INDEX idx_titles_tags_gin ON lib.titles USING gin (tags);
 
 -- AFTER (with GIN index):
@@ -59,6 +60,7 @@ CREATE INDEX idx_titles_tags_gin ON lib.titles USING gin (tags);
 --   Planning Time: 0.036 ms
 --   Execution Time: 0.024 ms
 
+DROP INDEX IF EXISTS lib.idx_copies_branch_status;
 CREATE INDEX idx_copies_branch_status ON lib.copies (branch_id, status);
 
 -- AFTER:
@@ -105,6 +107,8 @@ CREATE INDEX idx_copies_branch_status ON lib.copies (branch_id, status);
 --   Planning Time: 0.164 ms
 --   Execution Time: 0.046 ms
 
+DROP INDEX IF EXISTS lib.idx_student_members_email;
+DROP INDEX IF EXISTS lib.idx_staff_members_email;
 CREATE INDEX idx_student_members_email ON lib.student_members (email);
 CREATE INDEX idx_staff_members_email ON lib.staff_members (email);
 
