@@ -28,6 +28,10 @@ docker exec -i library-mongo mongosh -u student -p student < mongo/catalog_queri
 # Connect to PostgreSQL
 docker exec -it library-postgres psql -U student -d library
 
+# Run performance tests (Component C) — shows before/after index comparison
+docker cp postgres/performance/14_performance_schema.sql library-postgres:/tmp/
+docker exec library-postgres psql -U student -d library -f /tmp/14_performance_schema.sql
+
 # Full rebuild from scratch
 docker compose down -v
 docker compose --profile sql --profile doc up -d
@@ -51,6 +55,9 @@ library-network/
 │       ├── 11_library_seed.sql        # Reference data
 │       ├── 12_library_logic.sql       # Functions, trigger, procedure, views
 │       └── 13_library_security.sql    # Roles, GRANT/REVOKE, RLS
+├── postgres/
+│   └── performance/
+│       └── 14_performance_schema.sql # Component C: EXPLAIN ANALYZE + indexing
 └── mongo/
    ├── catalog_seed.js                # Document model + seed data
    └── catalog_queries.js             # 5+ queries incl. aggregation
